@@ -5,6 +5,17 @@ import { EthosSearchResult, ProfileAnalysis } from "../types/ethos.ts";
 // Register Chart.js components
 Chart.register(...registerables);
 
+// Category scores originate from LLM output and may also come from KV cache
+// entries written before the server-side sanitization existed, so they can be
+// missing, non-numeric, or outside 0..1. Reading them through this helper keeps
+// `.toFixed()` from throwing on a non-number (which would blank the whole island)
+// and keeps out-of-range values from overflowing the 0-100 radar axis.
+function categoryScore(results: Record<string, number>, category: string): number {
+  const parsed = Number(results?.[category]);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.min(Math.max(parsed, 0), 1);
+}
+
 interface ProfileAnalysisProps {
   username: string;
 }
@@ -121,8 +132,8 @@ export default function ProfileAnalysisIsland({ username }: ProfileAnalysisProps
     }
 
     // Filter out categories with 0 values for cleaner spider graph
-    const filteredCategories = Object.keys(analysis.results).filter(category => analysis.results[category] > 0);
-    const data = filteredCategories.map(category => Math.round(analysis.results[category] * 100));
+    const filteredCategories = Object.keys(analysis.results).filter(category => categoryScore(analysis.results, category) > 0);
+    const data = filteredCategories.map(category => Math.round(categoryScore(analysis.results, category) * 100));
 
     // Create new chart with dark mode colors
     chartInstance.current = new Chart(chartRef.current, {
@@ -226,8 +237,8 @@ export default function ProfileAnalysisIsland({ username }: ProfileAnalysisProps
     
     const categories = Object.keys(analysis.results);
     const sortedCategories = categories
-      .filter(category => analysis.results[category] > 0)
-      .sort((a, b) => analysis.results[b] - analysis.results[a])
+      .filter(category => categoryScore(analysis.results, category) > 0)
+      .sort((a, b) => categoryScore(analysis.results, b) - categoryScore(analysis.results, a))
       .slice(0, 3);
     
     if (sortedCategories.length === 0) return null;
@@ -237,7 +248,7 @@ export default function ProfileAnalysisIsland({ username }: ProfileAnalysisProps
         <h4 class="text-lg font-semibold mb-4 theme-text-primary">🌟 Top Matches</h4>
         <div class="grid gap-3">
           {sortedCategories.map((category, index) => {
-            const score = analysis.results[category];
+            const score = categoryScore(analysis.results, category);
             const percentage = Math.round(score * 100);
             const rankEmoji = ['🥇', '🥈', '🥉'][index];
             
@@ -267,7 +278,7 @@ export default function ProfileAnalysisIsland({ username }: ProfileAnalysisProps
     if (!analysis) return null;
     
     const categories = Object.keys(analysis.results);
-    const sortedCategories = categories.sort((a, b) => analysis.results[b] - analysis.results[a]);
+    const sortedCategories = categories.sort((a, b) => categoryScore(analysis.results, b) - categoryScore(analysis.results, a));
     
     return (
       <div class="mt-6 p-4 theme-bg-secondary rounded-lg border theme-border">
@@ -319,7 +330,7 @@ export default function ProfileAnalysisIsland({ username }: ProfileAnalysisProps
             </thead>
             <tbody class="theme-bg-surface divide-y theme-border">
               {sortedCategories.map((category, index) => {
-                const score = analysis.results[category];
+                const score = categoryScore(analysis.results, category);
                 const percentage = Math.round(score * 100);
                 const isHighScore = score >= 0.7;
                 const isMediumScore = score >= 0.4 && score < 0.7;
